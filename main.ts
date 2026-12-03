@@ -30,6 +30,57 @@ cpSync(join(here, 'game'), join(out, 'game'), { recursive: true });
 mkdirSync(join(out, 'screenshots'), { recursive: true });
 if (existsSync(join(here, 'screenshots'))) cpSync(join(here, 'screenshots'), join(out, 'screenshots'), { recursive: true });
 
+// Verify the copy is complete before the dossier is built: every file
+// under game/ and screenshots/ must exist in /output with the same size
+// as its source. A partial copy (a full disk, an interrupted write) would
+// otherwise hand in a dossier built from a truncated game; fail loudly
+// here instead, naming the files that do not match.
+verifyCopy(join(here, 'game'), join(out, 'game'));
+if (existsSync(join(here, 'screenshots'))) verifyCopy(join(here, 'screenshots'), join(out, 'screenshots'));
+
+/**
+ * Check that every plain file under `srcDir` exists under `dstDir` with
+ * the same size. Directories are walked; a file that is missing, not a
+ * plain file, or a different size is reported. On any mismatch, print the
+ * offending paths and exit 1, so a truncated hand-in never reaches the
+ * dossier (and the grader never grades a half-copied game).
+ */
+function verifyCopy(srcDir: string, dstDir: string): void {
+  const bad: string[] = [];
+  const stack: string[] = [''];
+  while (stack.length > 0) {
+    const rel = stack.pop()!;
+    const src = rel === '' ? srcDir : join(srcDir, rel);
+    const dst = rel === '' ? dstDir : join(dstDir, rel);
+    for (const e of readdirSync(src, { withFileTypes: true })) {
+      const relPath = rel === '' ? e.name : `${rel}/${e.name}`;
+      if (e.isDirectory()) {
+        stack.push(relPath);
+        continue;
+      }
+      if (!e.isFile()) {
+        bad.push(`${relPath}: not a plain file`);
+        continue;
+      }
+      const srcSize = lstatSync(join(src, e.name)).size;
+      let dstSize: number;
+      try {
+        dstSize = lstatSync(join(dst, e.name)).size;
+      } catch {
+        bad.push(`${relPath}: missing in output`);
+        continue;
+      }
+      if (dstSize !== srcSize) bad.push(`${relPath}: output is ${dstSize} bytes, source is ${srcSize} bytes`);
+    }
+  }
+  if (bad.length > 0) {
+    console.error(`main.ts: copy to ${dstDir} is incomplete (${bad.length} file${bad.length === 1 ? '' : 's'} do not match their source):`);
+    for (const line of bad.slice(0, 10)) console.error(`  ${line}`);
+    if (bad.length > 10) console.error(`  ... and ${bad.length - 10} more`);
+    process.exit(1);
+  }
+}
+
 // The scorer's own caps (reference/gate.json): only text_max_bytes shapes
 // the bytes; the others refuse an entry the scorer would refuse (more than
 // 4 screenshots or one over 256 KiB; more than 993 files in game/ or 48 MiB
